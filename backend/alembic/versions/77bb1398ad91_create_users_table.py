@@ -1,7 +1,7 @@
 """create users table
 
 Revision ID: 77bb1398ad91
-Revises: 
+Revises:
 Create Date: 2026-12-21 17:49:30.295878
 
 """
