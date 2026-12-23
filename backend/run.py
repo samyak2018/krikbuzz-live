@@ -1,3 +1,4 @@
+
 import asyncio
 import sys
 
@@ -9,7 +10,7 @@ async def main():
         "app.main:app",
         host="127.0.0.1",
         port=8000,
-        log_level="info"
+        log_level="info",
     )
 
     server = uvicorn.Server(config)
@@ -17,10 +18,14 @@ async def main():
 
 
 if __name__ == "__main__":
-    if sys.platform == "win32":
-        asyncio.run(
-            main(),
-            loop_factory=asyncio.SelectorEventLoop
-        )
-    else:
-        asyncio.run(main())
+    try:
+        if sys.platform == "win32":
+            asyncio.run(
+                main(),
+                loop_factory=asyncio.SelectorEventLoop,
+            )
+        else:
+            asyncio.run(main())
+
+    except KeyboardInterrupt:
+        print("\nKrikbuzz Live server stopped successfully.")
