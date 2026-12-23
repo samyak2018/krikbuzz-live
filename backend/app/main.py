@@ -9,6 +9,7 @@ from app.api.matches import router as matches_router
 
 from app.db.session import engine
 from app.workers.simulator import run_simulator
+from app.websocket.routes import router as websocket_router
 
 
 @asynccontextmanager
@@ -66,6 +67,9 @@ app = FastAPI(
 
 app.include_router(auth_router)
 app.include_router(matches_router)
+app.include_router(auth_router)
+app.include_router(matches_router)
+app.include_router(websocket_router)
 
 
 @app.get("/api/health", tags=["Health"])

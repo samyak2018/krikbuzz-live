@@ -3,7 +3,7 @@ import asyncio
 import logging
 import time
 
-from app.services.cricket_engine import simulate_ball
+from app.services.live_service import simulate_and_broadcast
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -40,7 +40,7 @@ async def run_simulator(
             started_at = time.monotonic()
 
             try:
-                ball = await simulate_ball(match_id)
+                ball = await simulate_and_broadcast(match_id)
 
                 elapsed = time.monotonic() - started_at
 
