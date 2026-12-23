@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.matches import router as matches_router
+
 from app.db.session import engine
 from app.workers.simulator import run_simulator
 
@@ -30,6 +32,7 @@ async def lifespan(app: FastAPI):
         yield
 
     finally:
+
         # Graceful shutdown
         stop_event.set()
 
@@ -59,7 +62,10 @@ app = FastAPI(
 )
 
 
+# Register API routers
+
 app.include_router(auth_router)
+app.include_router(matches_router)
 
 
 @app.get("/api/health", tags=["Health"])
