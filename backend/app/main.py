@@ -11,6 +11,9 @@ from app.api.predictions import router as predictions_router
 from app.db.session import engine
 from app.workers.simulator import run_simulator
 from app.websocket.routes import router as websocket_router
+from app.api.chat import router as chat_router
+from app.services.ai_service import close_ai_client
+
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -73,7 +76,11 @@ async def lifespan(app: FastAPI):
                     )
 
         finally:
-            await engine.dispose()
+           try:
+             await close_ai_client()
+           finally:
+              await engine.dispose()
+
 
 
 app = FastAPI(
@@ -90,6 +97,13 @@ app.include_router(auth_router)
 app.include_router(matches_router)
 app.include_router(websocket_router)
 app.include_router(predictions_router)
+app.include_router(predictions_router)
+app.include_router(chat_router)
+app.include_router(auth_router)
+app.include_router(matches_router)
+app.include_router(websocket_router)
+app.include_router(predictions_router)
+app.include_router(chat_router)
 
 
 @app.get("/api/health", tags=["Health"])
