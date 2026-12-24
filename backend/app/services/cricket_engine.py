@@ -11,7 +11,10 @@ from app.models.match_player import MatchPlayer
 from app.models.innings import Innings
 from app.models.over import Over
 from app.models.ball import Ball
-
+from app.services.prediction_service import (
+    score_over_predictions,
+    cancel_unplayed_predictions,
+)
 
 def utc_now():
     return datetime.now(timezone.utc)
@@ -265,7 +268,12 @@ async def get_or_create_over(db, innings):
         db.add(over)
         await db.flush()
 
+    if over.started_at is None:
+        over.started_at = utc_now()
+    if over.bowler_id is None:
+        over.bowler_id = innings.bowler_id
     return over
+
 
 
 # =====================================================
@@ -522,10 +530,12 @@ async def simulate_ball(match_id="demo"):
                         innings.striker_id,
                     )
 
-            # Complete over.
+            # Complete over and score predictions.
             if over_finished or innings_finished:
                 over.is_completed = True
                 over.completed_at = utc_now()
+
+                await score_over_predictions(db, over)
 
             # Rotate strike and bowler after six legal balls.
             if over_finished and not innings_finished:
@@ -548,6 +558,9 @@ async def simulate_ball(match_id="demo"):
             if innings_finished:
                 innings.is_completed = True
                 innings.completed_at = utc_now()
+                await cancel_unplayed_predictions(
+                    db, innings.id
+                )
 
                 # Start second innings.
                 if innings.innings_number == 1:

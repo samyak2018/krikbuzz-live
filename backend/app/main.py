@@ -1,30 +1,48 @@
-
 import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
 from app.api.matches import router as matches_router
-
+from app.api.predictions import router as predictions_router
 from app.db.session import engine
 from app.workers.simulator import run_simulator
 from app.websocket.routes import router as websocket_router
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
-    # Startup
     stop_event = asyncio.Event()
+    simulator_task = None
 
-    simulator_task = asyncio.create_task(
-        run_simulator(
-            stop_event=stop_event,
-            match_id="demo",
-        ),
-        name="demo-match-simulator",
+    simulator_enabled = (
+        os.getenv("SIMULATOR_ENABLED", "true")
+        .strip()
+        .lower()
+        in {"true", "1", "yes"}
     )
+
+    if simulator_enabled:
+
+        simulator_task = asyncio.create_task(
+            run_simulator(
+                stop_event=stop_event,
+                match_id="demo",
+            ),
+            name="demo-match-simulator",
+        )
+
+        logger.info("Automatic simulator enabled")
+
+    else:
+        logger.info("Automatic simulator disabled")
 
     app.state.simulator_task = simulator_task
     app.state.simulator_stop_event = stop_event
@@ -34,22 +52,25 @@ async def lifespan(app: FastAPI):
 
     finally:
 
-        # Graceful shutdown
         stop_event.set()
 
         try:
-            await asyncio.wait_for(
-                asyncio.shield(simulator_task),
-                timeout=30.0,
-            )
+            if simulator_task is not None:
 
-        except asyncio.TimeoutError:
-            simulator_task.cancel()
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(simulator_task),
+                        timeout=30.0,
+                    )
 
-            await asyncio.gather(
-                simulator_task,
-                return_exceptions=True,
-            )
+                except asyncio.TimeoutError:
+
+                    simulator_task.cancel()
+
+                    await asyncio.gather(
+                        simulator_task,
+                        return_exceptions=True,
+                    )
 
         finally:
             await engine.dispose()
@@ -67,9 +88,8 @@ app = FastAPI(
 
 app.include_router(auth_router)
 app.include_router(matches_router)
-app.include_router(auth_router)
-app.include_router(matches_router)
 app.include_router(websocket_router)
+app.include_router(predictions_router)
 
 
 @app.get("/api/health", tags=["Health"])
