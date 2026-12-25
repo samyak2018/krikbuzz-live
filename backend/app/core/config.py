@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     AI_TIMEOUT_SECONDS: float = 10.0
     AI_MAX_RETRIES: int = 1
 
+    # Redis configuration
+    REDIS_ENABLED: bool = False
+    REDIS_URL: str = ""
+    REDIS_CHANNEL: str = "krikbuzz:events"
+    REDIS_TIMEOUT_SECONDS: float = 5.0
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",

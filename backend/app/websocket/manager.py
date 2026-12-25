@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 
@@ -6,6 +5,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import WebSocket
+
+from app.services.event_service import publish_event
 
 
 logger = logging.getLogger("uvicorn.error")
@@ -40,7 +41,9 @@ class ConnectionManager:
 
         self.lock = asyncio.Lock()
 
-    # Register a new client
+    # =================================================
+    # CONNECT
+    # =================================================
 
     async def connect(
         self,
@@ -68,7 +71,9 @@ class ConnectionManager:
 
         return client
 
-    # Remove disconnected client
+    # =================================================
+    # DISCONNECT
+    # =================================================
 
     async def disconnect(
         self,
@@ -97,9 +102,11 @@ class ConnectionManager:
             client.match_id,
         )
 
-    # Broadcast to match-specific clients
+    # =================================================
+    # LOCAL BROADCAST
+    # =================================================
 
-    async def broadcast(
+    async def broadcast_local(
         self,
         match_id: str,
         message: dict[str, Any],
@@ -139,7 +146,35 @@ class ConnectionManager:
 
         return delivered
 
-    # Count active registered connections
+    # =================================================
+    # DISTRIBUTED BROADCAST
+    # =================================================
+
+    async def broadcast(
+        self,
+        match_id: str,
+        message: dict[str, Any],
+    ) -> int:
+
+        # Deliver immediately to local clients.
+
+        delivered = await self.broadcast_local(
+            match_id=match_id,
+            message=message,
+        )
+
+        # Forward to other backend instances.
+
+        await publish_event(
+            match_id=match_id,
+            message=message,
+        )
+
+        return delivered
+
+    # =================================================
+    # CONNECTION COUNT
+    # =================================================
 
     async def connection_count(
         self,

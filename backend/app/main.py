@@ -18,13 +18,16 @@ from app.websocket.routes import router as websocket_router
 
 from app.db.session import engine
 
+from app.core.config import settings
+from app.core.redis_client import initialize_redis, close_redis
+from app.core.commentary_queue import commentary_queue
+from app.core.summary_queue import summary_queue
+
 from app.workers.simulator import run_simulator
 from app.workers.commentary_worker import run_commentary_worker
 from app.workers.summary_worker import run_summary_worker
 
-from app.core.commentary_queue import commentary_queue
-from app.core.summary_queue import summary_queue
-
+from app.services.event_service import run_event_subscriber
 from app.services.ai_service import close_ai_client
 
 
@@ -39,54 +42,84 @@ logger = logging.getLogger("uvicorn.error")
 async def lifespan(app: FastAPI):
 
     stop_event = asyncio.Event()
+
     simulator_task = None
-
-    # Start AI commentary worker.
-
-    commentary_task = asyncio.create_task(
-        run_commentary_worker(),
-        name="ai-commentary-worker",
-    )
-
-    # Start AI innings summary worker.
-
-    summary_task = asyncio.create_task(
-        run_summary_worker(),
-        name="ai-summary-worker",
-    )
-
-    app.state.commentary_task = commentary_task
-    app.state.summary_task = summary_task
-
-    logger.info("AI background workers started")
-
-    simulator_enabled = (
-        os.getenv("SIMULATOR_ENABLED", "true")
-        .strip()
-        .lower()
-        in {"true", "1", "yes"}
-    )
-
-    if simulator_enabled:
-
-        simulator_task = asyncio.create_task(
-            run_simulator(
-                stop_event=stop_event,
-                match_id="demo",
-            ),
-            name="demo-match-simulator",
-        )
-
-        logger.info("Automatic simulator enabled")
-
-    else:
-
-        logger.info("Automatic simulator disabled")
-
-    app.state.simulator_task = simulator_task
-    app.state.simulator_stop_event = stop_event
+    subscriber_task = None
+    commentary_task = None
+    summary_task = None
 
     try:
+
+        # Step 1: Initialize Redis.
+
+        if settings.REDIS_ENABLED:
+
+            await initialize_redis()
+
+            redis_ready = asyncio.Event()
+
+            subscriber_task = asyncio.create_task(
+                run_event_subscriber(redis_ready),
+                name="redis-event-subscriber",
+            )
+
+            await asyncio.wait_for(
+                redis_ready.wait(),
+                timeout=15.0,
+            )
+
+            logger.info("Distributed Redis events enabled")
+
+        else:
+
+            logger.info("Single-instance mode enabled")
+
+        app.state.subscriber_task = subscriber_task
+
+        # Step 2: Start AI background workers.
+
+        commentary_task = asyncio.create_task(
+            run_commentary_worker(),
+            name="ai-commentary-worker",
+        )
+
+        summary_task = asyncio.create_task(
+            run_summary_worker(),
+            name="ai-summary-worker",
+        )
+
+        app.state.commentary_task = commentary_task
+        app.state.summary_task = summary_task
+
+        logger.info("AI background workers started")
+
+        # Step 3: Start simulator if enabled.
+
+        simulator_enabled = (
+            os.getenv("SIMULATOR_ENABLED", "true")
+            .strip()
+            .lower()
+            in {"true", "1", "yes"}
+        )
+
+        if simulator_enabled:
+
+            simulator_task = asyncio.create_task(
+                run_simulator(
+                    stop_event=stop_event,
+                    match_id="demo",
+                ),
+                name="demo-match-simulator",
+            )
+
+            logger.info("Automatic simulator enabled")
+
+        else:
+
+            logger.info("Automatic simulator disabled")
+
+        app.state.simulator_task = simulator_task
+        app.state.simulator_stop_event = stop_event
 
         yield
 
@@ -94,7 +127,7 @@ async def lifespan(app: FastAPI):
 
         logger.info("Starting graceful shutdown")
 
-        # Step 1: Stop producing new balls.
+        # Stop producing new balls.
 
         stop_event.set()
 
@@ -120,38 +153,50 @@ async def lifespan(app: FastAPI):
 
         finally:
 
-            # Step 2: Drain both AI queues.
+            # Allow pending AI jobs to finish.
 
             try:
 
-                await asyncio.wait_for(
-                    asyncio.gather(
-                        commentary_queue.join(),
-                        summary_queue.join(),
-                    ),
-                    timeout=20.0,
-                )
+                if (
+                    commentary_task is not None
+                    and summary_task is not None
+                ):
+
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            commentary_queue.join(),
+                            summary_queue.join(),
+                        ),
+                        timeout=20.0,
+                    )
 
             except asyncio.TimeoutError:
 
-                logger.warning(
-                    "AI queue drain timed out"
-                )
+                logger.warning("AI queue drain timed out")
 
             finally:
 
-                # Step 3: Stop background workers.
+                # Stop background workers.
 
-                commentary_task.cancel()
-                summary_task.cancel()
+                tasks = [
+                    task
+                    for task in [
+                        commentary_task,
+                        summary_task,
+                        subscriber_task,
+                    ]
+                    if task is not None
+                ]
+
+                for task in tasks:
+                    task.cancel()
 
                 await asyncio.gather(
-                    commentary_task,
-                    summary_task,
+                    *tasks,
                     return_exceptions=True,
                 )
 
-                # Step 4: Close external resources.
+                # Close external resources.
 
                 try:
 
@@ -159,11 +204,15 @@ async def lifespan(app: FastAPI):
 
                 finally:
 
-                    await engine.dispose()
+                    try:
 
-                logger.info(
-                    "Application resources closed"
-                )
+                        await close_redis()
+
+                    finally:
+
+                        await engine.dispose()
+
+                logger.info("Application resources closed")
 
 
 # =====================================================
