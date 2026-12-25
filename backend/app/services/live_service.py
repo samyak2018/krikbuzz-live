@@ -4,6 +4,10 @@ import time
 
 from app.services.cricket_engine import simulate_ball
 from app.services.prediction_service import get_leaderboard
+
+from app.core.commentary_queue import enqueue_commentary
+from app.core.summary_queue import enqueue_summary
+
 from app.websocket.manager import manager
 
 
@@ -13,7 +17,7 @@ simulation_lock = asyncio.Lock()
 
 
 # =====================================================
-# LEADERBOARD BROADCAST
+# BROADCAST LEADERBOARD
 # =====================================================
 
 async def broadcast_leaderboard(match_id: str):
@@ -46,7 +50,7 @@ async def broadcast_leaderboard(match_id: str):
 
 
 # =====================================================
-# LIVE BALL BROADCAST
+# SIMULATE AND BROADCAST
 # =====================================================
 
 async def simulate_and_broadcast(
@@ -57,7 +61,8 @@ async def simulate_and_broadcast(
 
         ball = await simulate_ball(match_id)
 
-        # Broadcast ball immediately after database commit.
+        # Broadcast live score immediately.
+
         message = {
             **ball,
             "publishedAt": time.time(),
@@ -68,7 +73,37 @@ async def simulate_and_broadcast(
             message=message,
         )
 
+        # Submit AI commentary without waiting.
+
+        enqueue_commentary(
+            match_id=match_id,
+            seq=ball["seq"],
+        )
+
+        # Submit completed innings for AI summary.
+        # Use the completed ball's cycle and innings,
+        # not the current match cycle.
+
+        if ball.get("inningsCompleted"):
+
+            queued = enqueue_summary(
+                match_id=match_id,
+                cycle=ball["cycle"],
+                innings_number=ball["innings"],
+            )
+
+            logger.info(
+                "Innings summary queued | "
+                "Match: %s | Cycle: %s | "
+                "Innings: %s | Queued: %s",
+                match_id,
+                ball["cycle"],
+                ball["innings"],
+                queued,
+            )
+
         # Update leaderboard after scoring.
+
         if (
             ball.get("overCompleted")
             or ball.get("inningsCompleted")
