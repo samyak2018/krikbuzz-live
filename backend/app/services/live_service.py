@@ -8,6 +8,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.ball import Ball
 
 from app.services.cricket_engine import simulate_ball
+from app.services.push_service import enqueue_wicket_notification
 from app.services.prediction_service import get_leaderboard
 
 from app.core.commentary_queue import enqueue_commentary
@@ -135,6 +136,8 @@ async def simulate_and_broadcast(
         # =========================================
         # COMMENTARY QUEUE
         # =========================================
+
+        enqueue_wicket_notification(match_id, ball)
 
         commentary_started = time.perf_counter()
 

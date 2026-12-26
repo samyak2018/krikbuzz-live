@@ -13,6 +13,7 @@ from app.api.predictions import router as predictions_router
 from app.api.chat import router as chat_router
 from app.api.ask import router as ask_router
 from app.api.summaries import router as summaries_router
+from app.api.push import router as push_router
 
 from app.websocket.routes import router as websocket_router
 
@@ -260,6 +261,7 @@ app.include_router(predictions_router)
 app.include_router(chat_router)
 app.include_router(ask_router)
 app.include_router(summaries_router)
+app.include_router(push_router)
 
 
 # =====================================================
