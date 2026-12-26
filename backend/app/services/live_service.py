@@ -2,6 +2,11 @@ import asyncio
 import logging
 import time
 
+from sqlalchemy import update
+
+from app.db.session import AsyncSessionLocal
+from app.models.ball import Ball
+
 from app.services.cricket_engine import simulate_ball
 from app.services.prediction_service import get_leaderboard
 
@@ -50,6 +55,40 @@ async def broadcast_leaderboard(match_id: str):
 
 
 # =====================================================
+# HANDLE COMMENTARY QUEUE FAILURE
+# =====================================================
+
+async def mark_commentary_fallback(
+    match_id: str,
+    ball: dict,
+):
+
+    snapshot = {
+        **ball,
+        "commentaryStatus": "fallback",
+    }
+
+    async with AsyncSessionLocal() as db:
+
+        async with db.begin():
+
+            await db.execute(
+                update(Ball)
+                .where(
+                    Ball.match_id == match_id,
+                    Ball.seq == ball["seq"],
+                    Ball.commentary_status == "pending",
+                )
+                .values(
+                    commentary_status="fallback",
+                    score_snapshot=snapshot,
+                )
+            )
+
+    ball["commentaryStatus"] = "fallback"
+
+
+# =====================================================
 # SIMULATE AND BROADCAST
 # =====================================================
 
@@ -57,11 +96,27 @@ async def simulate_and_broadcast(
     match_id: str = "demo",
 ) -> dict:
 
+    started_at = time.perf_counter()
+
     async with simulation_lock:
+
+        lock_acquired = time.perf_counter()
+
+        # =========================================
+        # DATABASE SIMULATION
+        # =========================================
+
+        db_started = time.perf_counter()
 
         ball = await simulate_ball(match_id)
 
-        # Broadcast live score immediately.
+        db_elapsed = time.perf_counter() - db_started
+
+        # =========================================
+        # BALL BROADCAST
+        # =========================================
+
+        broadcast_started = time.perf_counter()
 
         message = {
             **ball,
@@ -73,36 +128,78 @@ async def simulate_and_broadcast(
             message=message,
         )
 
-        # Submit AI commentary without waiting.
-
-        enqueue_commentary(
-            match_id=match_id,
-            seq=ball["seq"],
+        broadcast_elapsed = (
+            time.perf_counter() - broadcast_started
         )
 
-        # Submit completed innings for AI summary.
-        # Use the completed ball's cycle and innings,
-        # not the current match cycle.
+        # =========================================
+        # COMMENTARY QUEUE
+        # =========================================
+
+        commentary_started = time.perf_counter()
+
+        if ball.get("commentaryStatus") == "pending":
+
+            queued = enqueue_commentary(
+                match_id=match_id,
+                seq=ball["seq"],
+            )
+
+            if not queued:
+
+                try:
+
+                    await mark_commentary_fallback(
+                        match_id,
+                        ball,
+                    )
+
+                    await manager.broadcast(
+                        match_id=match_id,
+                        message={
+                            "type": "commentary",
+                            "matchId": match_id,
+                            "ballSeq": ball["seq"],
+                            "cycle": ball["cycle"],
+                            "innings": ball["innings"],
+                            "commentary": ball["commentary"],
+                            "commentaryStatus": "fallback",
+                        },
+                    )
+
+                except Exception:
+
+                    logger.exception(
+                        "Commentary fallback update failed"
+                    )
+
+        commentary_elapsed = (
+            time.perf_counter() - commentary_started
+        )
+
+        # =========================================
+        # INNINGS SUMMARY
+        # =========================================
+
+        summary_started = time.perf_counter()
 
         if ball.get("inningsCompleted"):
 
-            queued = enqueue_summary(
+            enqueue_summary(
                 match_id=match_id,
                 cycle=ball["cycle"],
                 innings_number=ball["innings"],
             )
 
-            logger.info(
-                "Innings summary queued | "
-                "Match: %s | Cycle: %s | "
-                "Innings: %s | Queued: %s",
-                match_id,
-                ball["cycle"],
-                ball["innings"],
-                queued,
-            )
+        summary_elapsed = (
+            time.perf_counter() - summary_started
+        )
 
-        # Update leaderboard after scoring.
+        # =========================================
+        # LEADERBOARD
+        # =========================================
+
+        leaderboard_started = time.perf_counter()
 
         if (
             ball.get("overCompleted")
@@ -110,5 +207,40 @@ async def simulate_and_broadcast(
         ):
 
             await broadcast_leaderboard(match_id)
+
+        leaderboard_elapsed = (
+            time.perf_counter() - leaderboard_started
+        )
+
+        # =========================================
+        # PERFORMANCE METRICS
+        # =========================================
+
+        total_elapsed = (
+            time.perf_counter() - started_at
+        )
+
+        logger.warning(
+            "PERF | Seq: %s | "
+            "Lock: %.3fs | "
+            "DB: %.3fs | "
+            "Broadcast: %.3fs | "
+            "Commentary: %.3fs | "
+            "Summary: %.3fs | "
+            "Leaderboard: %.3fs | "
+            "Total: %.3fs | "
+            "OverCompleted: %s | "
+            "InningsCompleted: %s",
+            ball["seq"],
+            lock_acquired - started_at,
+            db_elapsed,
+            broadcast_elapsed,
+            commentary_elapsed,
+            summary_elapsed,
+            leaderboard_elapsed,
+            total_elapsed,
+            ball.get("overCompleted"),
+            ball.get("inningsCompleted"),
+        )
 
         return ball

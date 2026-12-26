@@ -32,52 +32,81 @@ async def receive_balls(since, count):
     )
 
     last_seq = since
-    previous_time = None
+    previous_published_at = None
+    received = 0
+    intervals = []
 
     async with websockets.connect(uri) as websocket:
 
         print(f"Connected | Starting after SEQ: {since}")
 
-        for _ in range(count):
+        async with asyncio.timeout(count * 15 + 30):
 
-            raw = await asyncio.wait_for(
-                websocket.recv(),
-                timeout=30,
-            )
+            while received < count:
 
-            ball = json.loads(raw)
+                raw = await asyncio.wait_for(
+                    websocket.recv(),
+                    timeout=30,
+                )
 
-            assert ball["type"] == "ball"
+                ball = json.loads(raw)
 
-            seq = ball["seq"]
+                if ball.get("type") != "ball":
+                    continue
 
-            assert seq == last_seq + 1, (
-                f"Sequence error: expected "
-                f"{last_seq + 1}, received {seq}"
-            )
+                seq = ball["seq"]
 
-            now = time.monotonic()
+                assert seq == last_seq + 1, (
+                    f"Sequence error: expected "
+                    f"{last_seq + 1}, received {seq}"
+                )
 
-            interval = (
-                now - previous_time
-                if previous_time is not None
-                else 0
-            )
+                published_at = ball.get("publishedAt")
+                interval = None
 
-            print(
-                f"SEQ: {seq} | "
-                f"Score: {ball['totalRuns']}/"
-                f"{ball['wickets']} | "
-                f"Overs: {ball['overs']} | "
-                f"Interval: {interval:.3f}s"
-            )
+                if published_at is not None:
 
-            last_seq = seq
-            previous_time = now
+                    if previous_published_at is not None:
+
+                        interval = (
+                            published_at
+                            - previous_published_at
+                        )
+
+                        intervals.append(interval)
+
+                    previous_published_at = published_at
+
+                interval_text = (
+                    f"{interval:.3f}s"
+                    if interval is not None
+                    else "N/A"
+                )
+
+                print(
+                    f"SEQ: {seq} | "
+                    f"Score: {ball['totalRuns']}/"
+                    f"{ball['wickets']} | "
+                    f"Overs: {ball['overs']} | "
+                    f"Interval: {interval_text}"
+                )
+
+                last_seq = seq
+                received += 1
+
+    if intervals:
+
+        print("\nDELIVERY CADENCE")
+        print(f"Average: {sum(intervals)/len(intervals):.3f}s")
+        print(f"Minimum: {min(intervals):.3f}s")
+        print(f"Maximum: {max(intervals):.3f}s")
+
+        if max(intervals) <= 3.0:
+            print("Three-second cadence: PASSED")
+        else:
+            print("Three-second cadence: NOT MET")
 
     return last_seq
-
-
 async def main():
 
     latest_seq = await asyncio.to_thread(
@@ -91,7 +120,7 @@ async def main():
 
     last_seq = await receive_balls(
         since=latest_seq,
-        count=5,
+        count=20,
     )
 
     print("LIVE STREAMING PASSED")

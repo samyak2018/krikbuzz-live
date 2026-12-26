@@ -1,6 +1,8 @@
 import json
 import logging
 
+from app.core.config import settings
+
 from app.services.ai_service import (
     generate_text,
     AIServiceError,
@@ -261,15 +263,14 @@ async def generate_innings_summary(
 
         response = await generate_text(
             system_prompt=SUMMARY_SYSTEM_PROMPT,
-
             user_prompt=json.dumps(
                 statistics,
                 ensure_ascii=False,
             ),
-
             temperature=0.1,
             max_tokens=1024,
             json_mode=True,
+            model=settings.GROQ_SUMMARY_MODEL,
         )
 
         payload = json.loads(response)

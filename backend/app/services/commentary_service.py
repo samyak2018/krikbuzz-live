@@ -5,7 +5,7 @@ from app.services.ai_service import (
     generate_text,
     AIServiceError,
 )
-
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -108,25 +108,53 @@ def fallback_commentary(ball: dict) -> str:
         f'{event} Score: {score} '
         f'after {ball["overs"]} overs.'
     )
+# =====================================================
+# INTELLIGENT AI COMMENTARY SELECTION
+# =====================================================
 
+def should_generate_ai_commentary(ball: dict) -> bool:
+
+    if ball.get("matchCompleted"):
+        return True
+
+    if ball.get("inningsCompleted"):
+        return True
+
+    if ball.get("isWicket"):
+        return True
+
+    if ball.get("runsBatter", 0) in (4, 6):
+        return True
+
+    return False
 
 async def generate_ball_commentary(
     ball: dict,
 ) -> tuple[str, str]:
+
+    # Skip AI calls when automatic commentary is disabled
+    if not settings.AI_COMMENTARY_ENABLED:
+        return fallback_commentary(ball), "fallback"
+
+    if not should_generate_ai_commentary(ball):
+        return fallback_commentary(ball), "fallback"
 
     context = build_commentary_context(ball)
 
     try:
 
         commentary = await generate_text(
-            system_prompt=COMMENTARY_PROMPT,
-            user_prompt=json.dumps(
-                context,
-                ensure_ascii=False,
-            ),
-            temperature=0.2,
-            max_tokens=512,
-        )
+    system_prompt=COMMENTARY_PROMPT,
+    user_prompt=json.dumps(
+        context,
+        ensure_ascii=False,
+    ),
+    temperature=0.2,
+    max_tokens=512,
+    model=settings.GROQ_COMMENTARY_MODEL,
+    feature="commentary",
+)
+
 
         commentary = " ".join(commentary.split())
 

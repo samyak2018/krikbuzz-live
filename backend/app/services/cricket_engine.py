@@ -11,10 +11,19 @@ from app.models.match_player import MatchPlayer
 from app.models.innings import Innings
 from app.models.over import Over
 from app.models.ball import Ball
+
 from app.services.prediction_service import (
     score_over_predictions,
     cancel_unplayed_predictions,
 )
+
+from app.core.config import settings
+
+from app.services.commentary_service import (
+    fallback_commentary,
+    should_generate_ai_commentary,
+)
+
 
 def utc_now():
     return datetime.now(timezone.utc)
@@ -270,10 +279,11 @@ async def get_or_create_over(db, innings):
 
     if over.started_at is None:
         over.started_at = utc_now()
+
     if over.bowler_id is None:
         over.bowler_id = innings.bowler_id
-    return over
 
+    return over
 
 
 # =====================================================
@@ -478,7 +488,28 @@ async def simulate_ball(match_id="demo"):
                 "timestamp": utc_now().isoformat(),
             }
 
-            # Persist ball.
+            # =====================================================
+            # IMMEDIATE FACTUAL COMMENTARY
+            # =====================================================
+
+            commentary = fallback_commentary(snapshot)
+
+            requires_ai = (
+                settings.AI_COMMENTARY_ENABLED
+                and should_generate_ai_commentary(snapshot)
+            )
+
+            commentary_status = (
+                "pending" if requires_ai else "fallback"
+            )
+
+            snapshot["commentary"] = commentary
+            snapshot["commentaryStatus"] = commentary_status
+
+            # =====================================================
+            # PERSIST BALL
+            # =====================================================
+
             ball = Ball(
                 match_id=match.id,
                 innings_id=innings.id,
@@ -506,7 +537,8 @@ async def simulate_ball(match_id="demo"):
                 ),
                 is_bowler_wicket=outcome["is_wicket"],
                 score_snapshot=snapshot,
-                commentary_status="pending",
+                commentary=commentary,
+                commentary_status=commentary_status,
             )
 
             db.add(ball)
@@ -558,6 +590,7 @@ async def simulate_ball(match_id="demo"):
             if innings_finished:
                 innings.is_completed = True
                 innings.completed_at = utc_now()
+
                 await cancel_unplayed_predictions(
                     db, innings.id
                 )

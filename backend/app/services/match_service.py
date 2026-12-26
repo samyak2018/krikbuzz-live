@@ -228,6 +228,7 @@ async def get_match_balls(
         select(
             Ball.score_snapshot,
             Ball.commentary,
+            Ball.commentary_status,
         )
         .where(
             Ball.match_id == match_id,
@@ -240,11 +241,12 @@ async def get_match_balls(
 
     balls = []
 
-    for snapshot, commentary in result.all():
+    for snapshot, commentary, commentary_status in result.all():
 
         payload = dict(snapshot)
 
         payload["commentary"] = commentary
+        payload["commentaryStatus"] = commentary_status
 
         balls.append(
             BallResponse.model_validate(payload)

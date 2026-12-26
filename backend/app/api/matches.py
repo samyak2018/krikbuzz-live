@@ -22,6 +22,10 @@ from app.services.match_service import (
 
 from app.services.live_service import simulate_and_broadcast
 
+from app.services.cached_statistics_service import (
+    get_cached_match_statistics,
+)
+
 
 router = APIRouter(
     prefix="/api/matches",
@@ -140,3 +144,22 @@ async def simulate_match_ball(
     # during the WebSocket integration phase.
 
     return BallResponse.model_validate(ball)
+
+# =====================================================
+# GET LIVE MATCH SCORECARD
+# =====================================================
+
+@router.get("/{match_id}/scorecard")
+async def match_scorecard(match_id: str):
+
+    statistics = await get_cached_match_statistics(
+        match_id
+    )
+
+    if statistics is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Match not found",
+        )
+
+    return statistics

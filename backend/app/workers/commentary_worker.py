@@ -1,7 +1,8 @@
 import asyncio
 import logging
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, cast
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
 from app.core.commentary_queue import (
@@ -88,6 +89,11 @@ async def save_commentary(
 
         async with db.begin():
 
+            snapshot_update = {
+                "commentary": commentary,
+                "commentaryStatus": status,
+            }
+
             statement = (
                 update(Ball)
                 .where(
@@ -98,6 +104,9 @@ async def save_commentary(
                 .values(
                     commentary=commentary,
                     commentary_status=status,
+                    score_snapshot=Ball.score_snapshot.op("||")(
+                        cast(snapshot_update, JSONB)
+                    ),
                 )
                 .returning(Ball.id)
             )
@@ -107,7 +116,6 @@ async def save_commentary(
             saved_id = result.scalar_one_or_none()
 
         return saved_id is not None
-
 
 # =====================================================
 # PROCESS SINGLE COMMENTARY JOB

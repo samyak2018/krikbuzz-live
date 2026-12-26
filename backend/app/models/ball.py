@@ -53,7 +53,7 @@ class Ball(Base):
         ),
         CheckConstraint(
             "commentary_status IN "
-            "('pending', 'generated', 'failed')",
+            "('pending', 'generated', 'fallback','failed')",
             name="ck_ball_commentary_status"
         ),
         CheckConstraint(

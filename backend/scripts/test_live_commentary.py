@@ -1,3 +1,4 @@
+
 import asyncio
 import json
 import time
@@ -47,6 +48,20 @@ async def main():
 
                         seq = message["seq"]
 
+                        # Validate instant factual commentary.
+                        assert message["commentary"], (
+                            "Missing instant commentary"
+                        )
+
+                        assert message["commentaryStatus"] in {
+                            "pending",
+                            "generated",
+                            "fallback",
+                            "failed",
+                        }
+
+                        print("Instant commentary: PASSED")
+
                         received_balls[seq] = (
                             time.perf_counter()
                         )
@@ -79,13 +94,13 @@ async def main():
 
                         assert message["commentaryStatus"] in {
                             "generated",
+                            "fallback",
                             "failed",
                         }
 
                         assert "seq" not in message
 
                         # Verify database persistence.
-
                         history = await client.get(
                             f"{BASE_URL}/api/matches/demo/balls",
                             params={"since": seq - 1},
@@ -104,7 +119,14 @@ async def main():
                             == message["commentary"]
                         )
 
+                        # Verify persisted commentary status.
+                        assert (
+                            ball["commentaryStatus"]
+                            == message["commentaryStatus"]
+                        ), "Commentary status mismatch"
+
                         print("\nDatabase persistence: PASSED")
+                        print("Commentary status: PASSED")
                         print("Sequence reference: PASSED")
                         print("WebSocket delivery: PASSED")
 
@@ -115,7 +137,10 @@ async def main():
                         if message["commentaryStatus"] == "generated":
                             print("AI generation: PASSED")
                         else:
-                            print("Fallback delivered; AI generation not verified.")
+                            print(
+                                "Fallback delivered; "
+                                "AI generation not verified."
+                            )
 
                         print(
                             "\nLIVE COMMENTARY PIPELINE TEST PASSED"

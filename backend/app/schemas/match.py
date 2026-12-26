@@ -3,6 +3,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from typing import Literal
+
 
 class TeamResponse(BaseModel):
     id: int
@@ -83,6 +85,12 @@ class BallResponse(BaseModel):
     matchCompleted: bool
 
     commentary: str | None = None
+    commentaryStatus: Literal[
+    "pending",
+    "generated",
+    "fallback",
+    "failed",
+] = "pending"
 
     timestamp: datetime
 

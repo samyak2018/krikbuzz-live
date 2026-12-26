@@ -21,13 +21,44 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
-    # AI configuration
-    GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "openai/gpt-oss-20b"
-    AI_TIMEOUT_SECONDS: float = 10.0
-    AI_MAX_RETRIES: int = 1
+    # =================================================
+    # AI CONFIGURATION
+    # =================================================
 
-    # Redis configuration
+    GROQ_API_KEY: str = ""
+
+    # Default model
+    GROQ_MODEL: str = "openai/gpt-oss-20b"
+
+    # Dedicated models
+    GROQ_COMMENTARY_MODEL: str = "qwen/qwen3.8-27b"
+
+    GROQ_ASK_MODEL: str = "openai/gpt-oss-120b"
+
+    GROQ_MODERATION_MODEL: str = (
+        "openai/gpt-oss-safeguard-20b"
+    )
+
+    GROQ_SUMMARY_MODEL: str = "openai/gpt-oss-20b"
+
+    GROQ_TRANSCRIPTION_MODEL: str = (
+        "whisper-large-v3-turbo"
+    )
+
+    # AI runtime configuration
+    AI_TIMEOUT_SECONDS: float = 20.0
+    AI_MAX_RETRIES: int = 0
+
+    # Feature flags
+    AI_COMMENTARY_ENABLED: bool = False
+
+    # Circuit breaker fallback duration
+    AI_RATE_LIMIT_COOLDOWN_SECONDS: float = 60.0
+
+    # =================================================
+    # REDIS CONFIGURATION
+    # =================================================
+
     REDIS_ENABLED: bool = False
     REDIS_URL: str = ""
     REDIS_CHANNEL: str = "krikbuzz:events"

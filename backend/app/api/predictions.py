@@ -11,14 +11,14 @@ from app.schemas.prediction import (
 from app.services.prediction_service import (
     submit_prediction,
     get_leaderboard,
+    get_prediction_availability,
+    get_user_predictions,
 )
-
 
 router = APIRouter(
     prefix="/api/matches",
     tags=["Predictions"],
 )
-
 
 @router.post(
     "/{match_id}/predictions",
@@ -42,6 +42,25 @@ async def create_prediction(
         request=request,
     )
 
+@router.get("/{match_id}/predictions/availability")
+async def prediction_availability(match_id: str):
+
+    return await get_prediction_availability(
+        match_id
+    )
+
+@router.get(
+    "/{match_id}/predictions/me",
+    response_model=list[PredictionResponse],
+)
+async def personal_predictions(
+    match_id: str,
+    current_user: CurrentUser,
+):
+    return await get_user_predictions(
+        match_id=match_id,
+        user_id=current_user.id,
+    )
 
 @router.get(
     "/{match_id}/leaderboard",

@@ -387,3 +387,119 @@ async def get_leaderboard(
             matchId=match_id,
             leaderboard=leaderboard,
         )
+
+
+# =====================================================
+# PREDICTION AVAILABILITY
+# =====================================================
+
+async def get_prediction_availability(match_id: str):
+
+    async with AsyncSessionLocal() as db:
+
+        match = await db.get(Match, match_id)
+
+        if match is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Match not found",
+            )
+
+        result = await db.execute(
+            select(Innings).where(
+                Innings.match_id == match_id,
+                Innings.cycle_number == match.cycle_number,
+                Innings.is_completed.is_(False),
+            )
+        )
+
+        innings = result.scalar_one_or_none()
+
+        if innings is None or match.status != "live":
+            return {
+                "matchId": match_id,
+                "cycle": match.cycle_number,
+                "innings": None,
+                "over": None,
+                "isOpen": False,
+            }
+
+        current_over = innings.legal_balls // 6 + 1
+
+        result = await db.execute(
+            select(Over).where(
+                Over.innings_id == innings.id,
+                Over.over_number == current_over,
+            )
+        )
+
+        active_over = result.scalar_one_or_none()
+
+        next_over = current_over
+
+        if (
+            active_over is not None
+            and active_over.predictions_locked
+        ):
+            next_over += 1
+
+        is_open = next_over <= match.overs_per_innings
+
+        return {
+            "matchId": match_id,
+            "cycle": match.cycle_number,
+            "innings": innings.innings_number,
+            "over": next_over if is_open else None,
+            "isOpen": is_open,
+        }
+
+# =====================================================
+# PERSONAL PREDICTION HISTORY
+# =====================================================
+
+async def get_user_predictions(
+    match_id: str,
+    user_id,
+) -> list[PredictionResponse]:
+
+    async with AsyncSessionLocal() as db:
+
+        if await db.get(Match, match_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Match not found",
+            )
+
+        result = await db.execute(
+            select(Prediction, Over, Innings)
+            .join(
+                Over,
+                Prediction.over_id == Over.id,
+            )
+            .join(
+                Innings,
+                Over.innings_id == Innings.id,
+            )
+            .where(
+                Prediction.match_id == match_id,
+                Prediction.user_id == user_id,
+            )
+            .order_by(Prediction.id.desc())
+            .limit(100)
+        )
+
+        return [
+            PredictionResponse(
+                id=prediction.id,
+                matchId=prediction.match_id,
+                innings=innings.innings_number,
+                over=over.over_number,
+                cycle=innings.cycle_number,
+                bucket=prediction.bucket,
+                status=prediction.status,
+                actualBucket=prediction.actual_bucket,
+                points=prediction.points,
+                createdAt=prediction.created_at,
+            )
+            for prediction, over, innings in result.all()
+        ]
