@@ -1,3 +1,4 @@
+
 import asyncio
 import logging
 import time
@@ -21,12 +22,17 @@ logger = logging.getLogger(__name__)
 
 simulation_lock = asyncio.Lock()
 
+leaderboard_tasks: dict[str, asyncio.Task] = {}
+leaderboard_dirty: set[str] = set()
+
 
 # =====================================================
 # BROADCAST LEADERBOARD
 # =====================================================
 
 async def broadcast_leaderboard(match_id: str):
+
+    started_at = time.perf_counter()
 
     try:
 
@@ -43,9 +49,14 @@ async def broadcast_leaderboard(match_id: str):
         )
 
         logger.info(
-            "Leaderboard broadcast | Match: %s",
+            "Leaderboard broadcast | Match: %s | Time: %.3fs",
             match_id,
+            time.perf_counter() - started_at,
         )
+
+    except asyncio.CancelledError:
+
+        raise
 
     except Exception:
 
@@ -53,6 +64,53 @@ async def broadcast_leaderboard(match_id: str):
             "Leaderboard broadcast failed | Match: %s",
             match_id,
         )
+
+
+# =====================================================
+# BACKGROUND LEADERBOARD PROCESSING
+# =====================================================
+
+async def process_leaderboard_updates(match_id: str):
+
+    try:
+
+        while match_id in leaderboard_dirty:
+
+            leaderboard_dirty.discard(match_id)
+
+            await broadcast_leaderboard(match_id)
+
+    except asyncio.CancelledError:
+
+        raise
+
+    except Exception:
+
+        logger.exception(
+            "Leaderboard background task failed | Match: %s",
+            match_id,
+        )
+
+    finally:
+
+        leaderboard_tasks.pop(match_id, None)
+        leaderboard_dirty.discard(match_id)
+
+
+def enqueue_leaderboard_update(match_id: str):
+
+    leaderboard_dirty.add(match_id)
+
+    existing_task = leaderboard_tasks.get(match_id)
+
+    if existing_task and not existing_task.done():
+
+        return
+
+    leaderboard_tasks[match_id] = asyncio.create_task(
+        process_leaderboard_updates(match_id),
+        name=f"leaderboard-{match_id}",
+    )
 
 
 # =====================================================
@@ -103,19 +161,21 @@ async def simulate_and_broadcast(
 
         lock_acquired = time.perf_counter()
 
-        # =========================================
+        # =============================================
         # DATABASE SIMULATION
-        # =========================================
+        # =============================================
 
         db_started = time.perf_counter()
 
         ball = await simulate_ball(match_id)
 
-        db_elapsed = time.perf_counter() - db_started
+        db_elapsed = (
+            time.perf_counter() - db_started
+        )
 
-        # =========================================
+        # =============================================
         # BALL BROADCAST
-        # =========================================
+        # =============================================
 
         broadcast_started = time.perf_counter()
 
@@ -133,11 +193,18 @@ async def simulate_and_broadcast(
             time.perf_counter() - broadcast_started
         )
 
-        # =========================================
-        # COMMENTARY QUEUE
-        # =========================================
+        # =============================================
+        # WICKET PUSH NOTIFICATIONS
+        # =============================================
 
-        enqueue_wicket_notification(match_id, ball)
+        enqueue_wicket_notification(
+            match_id,
+            ball,
+        )
+
+        # =============================================
+        # COMMENTARY QUEUE
+        # =============================================
 
         commentary_started = time.perf_counter()
 
@@ -180,9 +247,9 @@ async def simulate_and_broadcast(
             time.perf_counter() - commentary_started
         )
 
-        # =========================================
+        # =============================================
         # INNINGS SUMMARY
-        # =========================================
+        # =============================================
 
         summary_started = time.perf_counter()
 
@@ -198,26 +265,30 @@ async def simulate_and_broadcast(
             time.perf_counter() - summary_started
         )
 
-        # =========================================
-        # LEADERBOARD
-        # =========================================
+        # =============================================
+        # NON-BLOCKING LEADERBOARD UPDATE
+        # =============================================
 
         leaderboard_started = time.perf_counter()
+
+        leaderboard_queued = False
 
         if (
             ball.get("overCompleted")
             or ball.get("inningsCompleted")
         ):
 
-            await broadcast_leaderboard(match_id)
+            enqueue_leaderboard_update(match_id)
+
+            leaderboard_queued = True
 
         leaderboard_elapsed = (
             time.perf_counter() - leaderboard_started
         )
 
-        # =========================================
+        # =============================================
         # PERFORMANCE METRICS
-        # =========================================
+        # =============================================
 
         total_elapsed = (
             time.perf_counter() - started_at
@@ -230,7 +301,8 @@ async def simulate_and_broadcast(
             "Broadcast: %.3fs | "
             "Commentary: %.3fs | "
             "Summary: %.3fs | "
-            "Leaderboard: %.3fs | "
+            "LeaderboardQueue: %.3fs | "
+            "LeaderboardQueued: %s | "
             "Total: %.3fs | "
             "OverCompleted: %s | "
             "InningsCompleted: %s",
@@ -241,6 +313,7 @@ async def simulate_and_broadcast(
             commentary_elapsed,
             summary_elapsed,
             leaderboard_elapsed,
+            leaderboard_queued,
             total_elapsed,
             ball.get("overCompleted"),
             ball.get("inningsCompleted"),
